@@ -30,7 +30,7 @@ func newRSA(
 		switch *mech {
 		// pkcs11.CKM_SHA{X}_RSA_PKCS_PSS variants can be added in the future if
 		// there is desire for remote message hashing.
-		case pkcs11.CKM_RSA_PKCS_PSS, pkcs11.CKM_RSA_PKCS_OAEP:
+		case pkcs11.CKM_RSA_PKCS_PSS, pkcs11.CKM_RSA_PKCS_OAEP, pkcs11.CKM_RSA_PKCS:
 		default:
 			return nil, fmt.Errorf("unsupported RSA key mechanism: %x", *mech)
 		}
@@ -114,6 +114,16 @@ var rsaLookup = map[crypto.Hash]struct{ hash, mgf uint }{
 	crypto.SHA512: {pkcs11.CKM_SHA512, pkcs11.CKG_MGF1_SHA512},
 }
 
+// DER-encoded DigestInfo prefixes, prepended to the digest before raw
+// CKM_RSA_PKCS signing. CKM_RSA_PKCS only applies the v1.5 padding and does
+// not construct the DigestInfo itself. Mirrors crypto/rsa's hashPrefixes,
+// limited to the hashes worth signing with today.
+var rsaPKCS1Prefixes = map[crypto.Hash][]byte{
+	crypto.SHA256: {0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20},
+	crypto.SHA384: {0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0x04, 0x30},
+	crypto.SHA512: {0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40},
+}
+
 func (r *rsaKey) Encrypt(ctx context.Context, opts *kms.CipherOptions) ([]byte, error) {
 	// Check for pinned mechanism:
 	if r.mech != nil && *r.mech != pkcs11.CKM_RSA_PKCS_OAEP {
@@ -170,10 +180,26 @@ func (r *rsaKey) Decrypt(ctx context.Context, opts *kms.CipherOptions) ([]byte, 
 	return result, nil
 }
 
+// signMech returns the signature mechanism for the requested scheme, checking
+// it against a pinned mechanism.
+func (r *rsaKey) signMech(pss bool) (uint, error) {
+	mech := uint(pkcs11.CKM_RSA_PKCS)
+	if pss {
+		mech = pkcs11.CKM_RSA_PKCS_PSS
+	}
+	if r.mech != nil && *r.mech != mech {
+		return 0, fmt.Errorf("unsupported scheme for pinned mechanism: %s", mechToString(*r.mech))
+	}
+	return mech, nil
+}
+
 func (r *rsaKey) Sign(ctx context.Context, opts *kms.SignOptions) ([]byte, error) {
+	pssOpts, pss := opts.SignerOpts.(*rsa.PSSOptions)
+
 	// Check for pinned mechanism:
-	if r.mech != nil && *r.mech != pkcs11.CKM_RSA_PKCS_PSS {
-		return nil, fmt.Errorf("unsupported scheme: %x", *r.mech)
+	signMech, err := r.signMech(pss)
+	if err != nil {
+		return nil, err
 	}
 
 	hash := opts.HashFunc()
@@ -183,29 +209,36 @@ func (r *rsaKey) Sign(ctx context.Context, opts *kms.SignOptions) ([]byte, error
 		return nil, fmt.Errorf("unsupported hash function: %s", hash)
 	case hashMechs.hash == pkcs11.CKM_SHA_1:
 		// SHA-1 is supported via OAEP for compatibility with the PKCS#11 seal
-		// wrapper, but there's no reason to allow its usage via PSS.
-		return nil, errors.New("SHA-1 PSS signing is unsupported")
+		// wrapper, but there's no reason to allow its usage for signing.
+		return nil, errors.New("SHA-1 signing is unsupported")
 	}
 
-	switch o := opts.SignerOpts.(type) {
-	case *rsa.PSSOptions:
-		switch o.SaltLength {
+	if pss {
+		switch pssOpts.SaltLength {
 		case rsa.PSSSaltLengthAuto, rsa.PSSSaltLengthEqualsHash:
 		default:
 			return nil, errors.New("custom PSS salt lengths are not supported")
 		}
-	default:
-		return nil, errors.New("PKCS#1 v1.5 signing is not implemented")
 	}
-
-	mech := pkcs11.NewMechanism(pkcs11.CKM_RSA_PKCS_PSS,
-		pkcs11.NewPSSParams(hashMechs.hash, hashMechs.mgf, uint(hash.Size())))
 
 	data := opts.Data
 	if !opts.Prehashed {
 		h := opts.HashFunc().New()
 		_, _ = h.Write(data)
 		data = h.Sum(nil)
+	}
+
+	var mech *pkcs11.Mechanism
+	if pss {
+		mech = pkcs11.NewMechanism(signMech,
+			pkcs11.NewPSSParams(hashMechs.hash, hashMechs.mgf, uint(hash.Size())))
+	} else {
+		prefix, ok := rsaPKCS1Prefixes[hash]
+		if !ok {
+			return nil, fmt.Errorf("unsupported hash function for PKCS#1 v1.5 signing: %s", hash)
+		}
+		data = append(append(make([]byte, 0, len(prefix)+len(data)), prefix...), data...)
+		mech = pkcs11.NewMechanism(signMech, nil)
 	}
 
 	result, err := session.Scope(ctx, r.pool, func(s *session.Handle) ([]byte, error) {
@@ -223,9 +256,11 @@ func (r *rsaKey) Sign(ctx context.Context, opts *kms.SignOptions) ([]byte, error
 }
 
 func (r *rsaKey) Verify(ctx context.Context, opts *kms.VerifyOptions) error {
+	pssOpts, pss := opts.SignerOpts.(*rsa.PSSOptions)
+
 	// Check for pinned mechanism:
-	if r.mech != nil && *r.mech != pkcs11.CKM_RSA_PKCS_PSS {
-		return fmt.Errorf("unsupported scheme: %x", *r.mech)
+	if _, err := r.signMech(pss); err != nil {
+		return err
 	}
 
 	hash := opts.HashFunc()
@@ -247,13 +282,12 @@ func (r *rsaKey) Verify(ctx context.Context, opts *kms.VerifyOptions) error {
 		return err
 	}
 
-	switch o := opts.SignerOpts.(type) {
-	case *rsa.PSSOptions:
-		if err := rsa.VerifyPSS(pub, opts.HashFunc(), data, opts.Signature, o); err != nil {
+	if pss {
+		if err := rsa.VerifyPSS(pub, opts.HashFunc(), data, opts.Signature, pssOpts); err != nil {
 			return fmt.Errorf("%w: %w", kms.ErrInvalidSignature, err)
 		}
-	default:
-		return errors.New("PKCS#1 v1.5 verification is not implemented")
+	} else if err := rsa.VerifyPKCS1v15(pub, opts.HashFunc(), data, opts.Signature); err != nil {
+		return fmt.Errorf("%w: %w", kms.ErrInvalidSignature, err)
 	}
 
 	return nil
