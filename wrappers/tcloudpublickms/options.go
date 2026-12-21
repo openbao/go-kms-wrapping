@@ -31,6 +31,12 @@ func getOpts(opt ...wrapping.Option) (*options, error) {
 			opts.withSecretKey = v
 		case "identity_endpoint":
 			opts.withIdentityEndpoint = v
+		case "identity_provider":
+			opts.withIdentityProvider = v
+		case "id_token_file":
+			opts.withIDTokenFile = v
+		case "credential_duration":
+			opts.withCredentialDuration = v
 		}
 	}
 
@@ -46,6 +52,10 @@ type options struct {
 	withProject          string
 	withAccessKey        string
 	withSecretKey        string
+
+	withIdentityProvider   string
+	withIDTokenFile        string
+	withCredentialDuration string
 }
 
 func getDefaultOptions() options {

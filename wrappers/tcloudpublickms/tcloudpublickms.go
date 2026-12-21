@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"sync/atomic"
+	"time"
 
 	wrapping "github.com/openbao/go-kms-wrapping/v2"
 	golangsdk "github.com/opentelekomcloud/gophertelekomcloud"
@@ -26,6 +27,10 @@ const (
 	EnvTCloudPublicAccessKey        = "TCLOUDPUBLIC_ACCESS_KEY"
 	EnvTCloudPublicSecretKey        = "TCLOUDPUBLIC_SECRET_KEY"
 	EnvTCloudPublicIdentityEndpoint = "TCLOUDPUBLIC_IDENTITY_ENDPOINT"
+
+	EnvTCloudPublicIdentityProvider   = "TCLOUDPUBLIC_IDENTITY_PROVIDER"
+	EnvTCloudPublicIDTokenFile        = "TCLOUDPUBLIC_ID_TOKEN_FILE"
+	EnvTCloudPublicCredentialDuration = "TCLOUDPUBLIC_CREDENTIAL_DURATION"
 )
 
 // Ensure that we are implementing Wrapper
@@ -48,6 +53,8 @@ type Wrapper struct {
 	// project is the T Cloud Public project/tenant scope.
 	// Optional; when empty, the global KMS endpoint is used.
 	project string
+
+	refresher *credentialRefresher
 }
 
 // NewWrapper creates a new TCloudPublic Wrapper
@@ -68,7 +75,7 @@ func NewWrapper() *Wrapper {
 // Required: key_id, region, access_key, secret_key
 // Optional: project (defaults to global scope), identity_endpoint
 func (k *Wrapper) SetConfig(
-	_ context.Context,
+	ctx context.Context,
 	opt ...wrapping.Option,
 ) (*wrapping.WrapperConfig, error) {
 	opts, err := getOpts(opt...)
@@ -86,7 +93,7 @@ func (k *Wrapper) SetConfig(
 		return nil, fmt.Errorf("'key_id' not found for T Cloud Public KMS wrapper configuration")
 	}
 
-	if err := k.setupClient(opts); err != nil {
+	if err := k.setupClient(ctx, opts); err != nil {
 		return nil, err
 	}
 
@@ -114,12 +121,16 @@ func (k *Wrapper) KeyId(_ context.Context) (string, error) {
 // CMK. This returns the ciphertext, and/or any errors from this call. This
 // should be called after the KMS client has been instantiated.
 func (k *Wrapper) Encrypt(
-	_ context.Context,
+	ctx context.Context,
 	plaintext []byte,
 	opt ...wrapping.Option,
 ) (*wrapping.BlobInfo, error) {
 	if plaintext == nil {
 		return nil, fmt.Errorf("given plaintext for encryption is nil")
+	}
+
+	if err := k.refreshCredentials(ctx); err != nil {
+		return nil, err
 	}
 
 	env, err := wrapping.EnvelopeEncrypt(plaintext, opt...)
@@ -155,10 +166,14 @@ func (k *Wrapper) Encrypt(
 
 // Decrypt is used to decrypt the ciphertext.
 func (k *Wrapper) Decrypt(
-	_ context.Context,
+	ctx context.Context,
 	in *wrapping.BlobInfo,
 	opt ...wrapping.Option,
 ) ([]byte, error) {
+	if err := k.refreshCredentials(ctx); err != nil {
+		return nil, err
+	}
+
 	// KeyId is not passed to this call because T Cloud Public handles this
 	// internally based on the metadata stored with the encrypted data
 	resp, err := kms.DecryptData(
@@ -187,59 +202,87 @@ func (k *Wrapper) Decrypt(
 	return pt, nil
 }
 
-func (k *Wrapper) setupClient(opts *options) error {
-	switch {
-	case os.Getenv(EnvTCloudPublicRegion) != "" && !opts.Options.WithDisallowEnvVars:
-		k.region = os.Getenv(EnvTCloudPublicRegion)
-	case opts.withRegion != "":
-		k.region = opts.withRegion
-	default:
+func (k *Wrapper) refreshCredentials(ctx context.Context) error {
+	if k.refresher == nil {
+		return nil
+	}
+	if err := k.refresher.ensure(ctx, false); err != nil {
+		return fmt.Errorf("error refreshing T Cloud Public temporary credentials: %w", err)
+	}
+	return nil
+}
+
+func configValue(opts *options, env, fromConfig string) string {
+	if v := os.Getenv(env); v != "" && !opts.Options.WithDisallowEnvVars {
+		return v
+	}
+	return fromConfig
+}
+
+func (k *Wrapper) setupClient(ctx context.Context, opts *options) error {
+	k.region = configValue(opts, EnvTCloudPublicRegion, opts.withRegion)
+	if k.region == "" {
 		return fmt.Errorf("'region' not found for T Cloud Public KMS wrapper configuration")
 	}
 
 	// Project is optional: KMS can operate at the global or project scope.
 	// When empty, the global KMS endpoint is used.
-	switch {
-	case os.Getenv(EnvTCloudPublicProject) != "" && !opts.Options.WithDisallowEnvVars:
-		k.project = os.Getenv(EnvTCloudPublicProject)
-	case opts.withProject != "":
-		k.project = opts.withProject
-	}
-
-	var accessKey string
-	switch {
-	case os.Getenv(EnvTCloudPublicAccessKey) != "" && !opts.Options.WithDisallowEnvVars:
-		accessKey = os.Getenv(EnvTCloudPublicAccessKey)
-	case opts.withAccessKey != "":
-		accessKey = opts.withAccessKey
-	default:
-		return fmt.Errorf("'access_key' not found for T Cloud Public KMS wrapper configuration")
-	}
-
-	var secretKey string
-	switch {
-	case os.Getenv(EnvTCloudPublicSecretKey) != "" && !opts.Options.WithDisallowEnvVars:
-		secretKey = os.Getenv(EnvTCloudPublicSecretKey)
-	case opts.withSecretKey != "":
-		secretKey = opts.withSecretKey
-	default:
-		return fmt.Errorf("'secret_key' not found for T Cloud Public KMS wrapper configuration")
-	}
-
-	var endpoint string
-	switch {
-	case os.Getenv(EnvTCloudPublicIdentityEndpoint) != "" && !opts.Options.WithDisallowEnvVars:
-		endpoint = os.Getenv(EnvTCloudPublicIdentityEndpoint)
-	case opts.withIdentityEndpoint != "":
-		endpoint = opts.withIdentityEndpoint
-	}
+	k.project = configValue(opts, EnvTCloudPublicProject, opts.withProject)
+	endpoint := configValue(opts, EnvTCloudPublicIdentityEndpoint, opts.withIdentityEndpoint)
+	accessKey := configValue(opts, EnvTCloudPublicAccessKey, opts.withAccessKey)
+	secretKey := configValue(opts, EnvTCloudPublicSecretKey, opts.withSecretKey)
+	identityProvider := configValue(opts, EnvTCloudPublicIdentityProvider, opts.withIdentityProvider)
 
 	authOpts := golangsdk.AKSKAuthOptions{
 		Region:           k.region,
 		ProjectId:        k.project,
-		AccessKey:        accessKey,
-		SecretKey:        secretKey,
 		IdentityEndpoint: endpoint,
+	}
+
+	var refresher *credentialRefresher
+	switch {
+	case identityProvider != "":
+		if accessKey != "" || secretKey != "" {
+			return fmt.Errorf("set either 'access_key' and 'secret_key', or 'identity_provider', for T Cloud Public KMS wrapper configuration, not both")
+		}
+
+		duration := defaultCredentialDuration
+		if raw := configValue(opts, EnvTCloudPublicCredentialDuration, opts.withCredentialDuration); raw != "" {
+			parsed, err := time.ParseDuration(raw)
+			if err != nil {
+				return fmt.Errorf("invalid 'credential_duration': %w", err)
+			}
+			duration = parsed
+		}
+
+		source, err := newFederatedSource(
+			endpoint,
+			identityProvider,
+			configValue(opts, EnvTCloudPublicIDTokenFile, opts.withIDTokenFile),
+			k.project,
+			duration,
+		)
+		if err != nil {
+			return err
+		}
+
+		initial, err := source.fetch(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to obtain T Cloud Public temporary credentials: %w", err)
+		}
+
+		authOpts.AccessKey = initial.accessKey
+		authOpts.SecretKey = initial.secretKey
+		authOpts.SecurityToken = initial.securityToken
+		refresher = &credentialRefresher{source: source, current: initial}
+
+	case accessKey == "":
+		return fmt.Errorf("'access_key' not found for T Cloud Public KMS wrapper configuration")
+	case secretKey == "":
+		return fmt.Errorf("'secret_key' not found for T Cloud Public KMS wrapper configuration")
+	default:
+		authOpts.AccessKey = accessKey
+		authOpts.SecretKey = secretKey
 	}
 
 	client, err := openstack.NewClient(authOpts.IdentityEndpoint)
@@ -251,10 +294,14 @@ func (k *Wrapper) setupClient(opts *options) error {
 	client.HTTPClient = http.Client{
 		Transport: client.HTTPClient.Transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			current := client.AKSKOptions()
 			golangsdk.ReSign(req, golangsdk.SignOptions{
-				AccessKey: accessKey,
-				SecretKey: secretKey,
+				AccessKey: current.AccessKey,
+				SecretKey: current.SecretKey,
 			})
+			if current.SecurityToken != "" {
+				req.Header.Set("X-Security-Token", current.SecurityToken)
+			}
 			return nil
 		},
 	}
@@ -262,6 +309,21 @@ func (k *Wrapper) setupClient(opts *options) error {
 	err = openstack.Authenticate(client, authOpts)
 	if err != nil {
 		return fmt.Errorf("failed to authenticate: %w", err)
+	}
+
+	if refresher != nil {
+		refresher.publish = func(c *temporaryCredentials) {
+			client.UpdateAKSKOptions(func(o *golangsdk.AKSKAuthOptions) {
+				o.AccessKey = c.accessKey
+				o.SecretKey = c.secretKey
+				o.SecurityToken = c.securityToken
+			})
+		}
+		client.ReauthFunc = func() error {
+			reauthCtx, cancel := context.WithTimeout(context.Background(), 2*federationRequestTimeout)
+			defer cancel()
+			return refresher.ensure(reauthCtx, true)
+		}
 	}
 
 	sc, err := openstack.NewKMSV1(
@@ -275,5 +337,6 @@ func (k *Wrapper) setupClient(opts *options) error {
 	}
 
 	k.client = sc
+	k.refresher = refresher
 	return nil
 }

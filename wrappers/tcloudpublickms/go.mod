@@ -6,7 +6,7 @@ replace github.com/openbao/go-kms-wrapping/v2 => ../../
 
 require (
 	github.com/openbao/go-kms-wrapping/v2 v2.6.0
-	github.com/opentelekomcloud/gophertelekomcloud v0.9.5
+	github.com/opentelekomcloud/gophertelekomcloud v0.9.10
 	github.com/stretchr/testify v1.10.0
 )
 
