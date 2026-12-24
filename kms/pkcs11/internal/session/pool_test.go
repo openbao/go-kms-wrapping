@@ -36,7 +36,7 @@ func Test(t *testing.T) {
 			require.Nil(t, p1, "should not return a pool")
 			require.Len(t, cache, 0, "cache should have zero entries")
 
-			p1, err = Login(ctx, mod, token, pin)
+			p1, err = Login(ctx, mod, token, pin, pkcs11.CKU_USER)
 			require.NoError(t, err, "correct pin should work")
 			require.NotNil(t, p1, "should return a pool")
 			require.Len(t, cache, 1, "cache should have one entry")
@@ -54,7 +54,7 @@ func Test(t *testing.T) {
 			require.Len(t, cache, 1, "cache should have one entry")
 			require.Equal(t, uint32(1), p1.refs.Load(), "pool should have one reference")
 
-			p2, err := Login(ctx, mod, token, "foo")
+			p2, err := Login(ctx, mod, token, "foo", pkcs11.CKU_USER)
 			require.ErrorContains(t, err, "inconsistent pin values", "existing pool should reject inconsistent pin")
 			require.Nil(t, p2, "should not return a pool")
 			require.Equal(t, uint32(1), p1.refs.Load(), "pool should still have one reference")

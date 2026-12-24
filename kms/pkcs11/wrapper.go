@@ -188,6 +188,12 @@ func (w *pkcs11Wrapper) SetConfig(ctx context.Context, opt ...wrapping.Option) (
 		metadata["rsa_oaep_hash"] = oaepHash.String()
 	}
 
+	// Parse userType
+	userType, err := parseUserType(cfg.UserType)
+	if err != nil {
+		return nil, fmt.Errorf("parse 'user_type': %w", err)
+	}
+
 	// Resolve library aliases and fall back to plain path if allowed.
 	lib, ok := options.aliases[cfg.Lib]
 	if !ok {
@@ -223,6 +229,7 @@ func (w *pkcs11Wrapper) SetConfig(ctx context.Context, opt ...wrapping.Option) (
 	w.mechanism, w.oaepHash = mech, oaepHash
 	w.disableSoftwareEncryption = cfg.DisableSoftwareEncryption
 	w.quirks = cfg.Quirks
+	w.userType = userType
 
 	w.logger = opts.WithLogger
 	if w.logger == nil {
