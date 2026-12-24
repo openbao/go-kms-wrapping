@@ -76,7 +76,7 @@ type cacheKey struct {
 
 // Login creates a new session pool and logs it in, or attempts to reuse an
 // existing pool from a global cache.
-func Login(ctx context.Context, mod *module.Ref, token *module.Token, pin string) (*PoolRef, error) {
+func Login(ctx context.Context, mod *module.Ref, token *module.Token, pin string, userTypeID uint) (*PoolRef, error) {
 	// This avoids keeping the PIN value around in plaintext and enables
 	// constant time comparisons. Probably overkill, but why not?
 	h := sha256.New()
@@ -174,7 +174,7 @@ func Login(ctx context.Context, mod *module.Ref, token *module.Token, pin string
 	}
 
 	// Then log it in.
-	if err := mod.Login(session, pkcs11.CKU_USER, pin); err != nil {
+	if err := mod.Login(session, userTypeID, pin); err != nil {
 		return nil, errors.Join(
 			mapErr(err, "Login"),
 			mapErr(mod.CloseSession(session), "CloseSession"),

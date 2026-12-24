@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/miekg/pkcs11"
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/module"
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/testvars"
 	"github.com/stretchr/testify/require"
@@ -30,7 +31,7 @@ func Test(t *testing.T) {
 		t.Run("Cache", func(t *testing.T) {
 			ctx := t.Context()
 
-			p1, err := Login(ctx, mod, token, pin+"foo")
+			p1, err := Login(ctx, mod, token, pin+"foo", pkcs11.CKU_USER)
 			require.Error(t, err, "incorrect pin should not work")
 			require.Nil(t, p1, "should not return a pool")
 			require.Len(t, cache, 0, "cache should have zero entries")
@@ -47,7 +48,7 @@ func Test(t *testing.T) {
 		t.Run("Sharing", func(t *testing.T) {
 			ctx := t.Context()
 
-			p1, err := Login(ctx, mod, token, pin)
+			p1, err := Login(ctx, mod, token, pin, pkcs11.CKU_USER)
 			require.NoError(t, err, "correct pin should work")
 			require.NotNil(t, p1, "should return a pool")
 			require.Len(t, cache, 1, "cache should have one entry")
@@ -58,7 +59,7 @@ func Test(t *testing.T) {
 			require.Nil(t, p2, "should not return a pool")
 			require.Equal(t, uint32(1), p1.refs.Load(), "pool should still have one reference")
 
-			p2, err = Login(ctx, mod, token, pin)
+			p2, err = Login(ctx, mod, token, pin, pkcs11.CKU_USER)
 			require.NoError(t, err, "correct pin should work")
 			require.NotNil(t, p2, "should return a pool")
 			require.Len(t, cache, 1, "cache should still have one entry")
@@ -95,13 +96,13 @@ func Test(t *testing.T) {
 
 				timeoutCtx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 				defer cancel()
-				_, err := Login(timeoutCtx, mod, token, pin)
+				_, err := Login(timeoutCtx, mod, token, pin, pkcs11.CKU_USER)
 				require.Error(t, err, "should time out waiting for pool to go live")
 
 				errs := make([]error, 10)
 				for i := range errs {
 					go func(i int) {
-						_, errs[i] = Login(t.Context(), mod, token, pin)
+						_, errs[i] = Login(t.Context(), mod, token, pin, pkcs11.CKU_USER)
 					}(i)
 				}
 
@@ -141,7 +142,7 @@ func Test(t *testing.T) {
 
 				for i := range len(errs) / 2 {
 					go func(i int) {
-						refs[i], errs[i] = Login(t.Context(), mod, token, pin)
+						refs[i], errs[i] = Login(t.Context(), mod, token, pin, pkcs11.CKU_USER)
 					}(i)
 				}
 
@@ -165,13 +166,13 @@ func Test(t *testing.T) {
 				// Start the remaining jobs
 				for i := range len(errs) / 2 {
 					go func(i int) {
-						refs[i], errs[i] = Login(t.Context(), mod, token, pin)
+						refs[i], errs[i] = Login(t.Context(), mod, token, pin, pkcs11.CKU_USER)
 					}(i + len(errs)/2)
 				}
 
 				timeoutCtx, cancel := context.WithTimeout(ctx, time.Millisecond)
 				defer cancel()
-				_, err := Login(timeoutCtx, mod, token, pin)
+				_, err := Login(timeoutCtx, mod, token, pin, pkcs11.CKU_USER)
 				require.Error(t, err, "should time out waiting for pool to go dead")
 
 				// Closing dead implies the pool was removed from cache, so
@@ -202,7 +203,7 @@ func Test(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx := t.Context()
 
-			p, err := Login(ctx, mod, token, pin)
+			p, err := Login(ctx, mod, token, pin, pkcs11.CKU_USER)
 			require.NoError(t, err)
 			t.Cleanup(func() {
 				require.NoError(t, p.Drop(context.Background()))
@@ -265,7 +266,7 @@ func Test(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx := t.Context()
 
-				p, err := Login(ctx, mod, token, pin)
+				p, err := Login(ctx, mod, token, pin, pkcs11.CKU_USER)
 				require.NoError(t, err, "correct pin should work")
 
 				// Simulate a low MaxSessionCount.
@@ -316,7 +317,7 @@ func Test(t *testing.T) {
 		t.Run("Scope", func(t *testing.T) {
 			ctx := t.Context()
 
-			p, err := Login(ctx, mod, token, pin)
+			p, err := Login(ctx, mod, token, pin, pkcs11.CKU_USER)
 			require.NoError(t, err)
 			t.Cleanup(func() {
 				require.NoError(t, p.Drop(context.Background()))

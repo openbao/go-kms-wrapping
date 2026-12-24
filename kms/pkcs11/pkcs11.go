@@ -139,6 +139,9 @@ func (p *pkcs11KMS) Open(ctx context.Context, opts *kms.OpenOptions) error {
 
 		// Vendor-specific hacks that we do not condone.
 		Quirks string `mapstructure:"quirks"`
+
+		// User type override for login
+		UserType string `mapstructure:"user_type"`
 	}
 
 	if err := kms.DecodeConfigMap(&cfg, opts.ConfigMap); err != nil {
@@ -167,6 +170,8 @@ func (p *pkcs11KMS) Open(ctx context.Context, opts *kms.OpenOptions) error {
 		return err
 	}
 
+	userTypeID, err := parseUserType(cfg.UserType)
+
 	// Resolve library aliases and fall back to plain path if allowed.
 	lib, ok := options.aliases[cfg.Lib]
 	if !ok {
@@ -188,7 +193,7 @@ func (p *pkcs11KMS) Open(ctx context.Context, opts *kms.OpenOptions) error {
 		return errors.Join(err, mod.Drop())
 	}
 	// Log into the token:
-	pool, err := session.Login(ctx, mod, token, cfg.PIN)
+	pool, err := session.Login(ctx, mod, token, cfg.PIN, userTypeID)
 	if err != nil {
 		return errors.Join(err, mod.Drop())
 	}
@@ -515,6 +520,22 @@ func parseMechanism(s string) (*uint, error) {
 		ret = uint(mech)
 	}
 	return &ret, nil
+}
+
+// Thales Luna CKU_CRYPTO_USER
+const CKU_CRYPTO_USER = 0x80000001
+const thalesLunaCryptoUser = "thales-luna-crypto-user"
+
+// parseUserType maps user types from string to vendor specific values
+func parseUserType(s string) (uint, error) {
+	switch s {
+	case "":
+		return pkcs11.CKU_USER, nil
+	case thalesLunaCryptoUser:
+		return CKU_CRYPTO_USER, nil
+	default:
+		return 0, fmt.Errorf("unknown userType: %q", s)
+	}
 }
 
 // mechToString stringifies known mechanisms into PKCS#11's canonical constant
