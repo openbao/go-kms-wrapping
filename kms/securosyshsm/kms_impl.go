@@ -189,7 +189,6 @@ func secondsDuration(seconds int, fallback time.Duration) time.Duration {
 }
 
 func validateOpenConfig(config *openConfig) error {
-
 	config.RestAPI = strings.TrimSpace(config.RestAPI)
 	config.Auth = strings.TrimSpace(strings.ToUpper(config.Auth))
 	config.BearerToken = strings.TrimSpace(config.BearerToken)

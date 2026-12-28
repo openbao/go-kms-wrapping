@@ -526,8 +526,10 @@ func parseMechanism(s string) (*uint, error) {
 }
 
 // Thales Luna CKU_CRYPTO_USER
-const CKU_CRYPTO_USER uint = 0x80000001
-const thalesLunaCryptoUser = "thales-luna-crypto-user"
+const (
+	CKU_CRYPTO_USER      uint = 0x80000001
+	thalesLunaCryptoUser      = "thales-luna-crypto-user"
+)
 
 // parseUserType maps user types from string to vendor specific values
 func parseUserType(s string) (uint, error) {
