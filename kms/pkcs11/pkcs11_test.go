@@ -338,3 +338,22 @@ func TestGetKey(t *testing.T) {
 		require.Nil(t, key)
 	})
 }
+
+func TestParseUserType(t *testing.T) {
+	t.Run("UserTypeEmpty", func(t *testing.T) {
+		result, err := parseUserType("")
+		require.NoError(t, err)
+		require.Equal(t, result, uint(pkcs11.CKU_USER))
+	})
+
+	t.Run("UserTypeThalesCU", func(t *testing.T) {
+		result, err := parseUserType(thalesLunaCryptoUser)
+		require.NoError(t, err)
+		require.Equal(t, result, CKU_CRYPTO_USER)
+	})
+
+	t.Run("UserTypeError", func(t *testing.T) {
+		_, err := parseUserType("invalid_string")
+		require.Error(t, err)
+	})
+}

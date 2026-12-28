@@ -59,6 +59,11 @@ func Test(t *testing.T) {
 			require.Nil(t, p2, "should not return a pool")
 			require.Equal(t, uint32(1), p1.refs.Load(), "pool should still have one reference")
 
+			p2, err = Login(ctx, mod, token, pin, 0x80000001) // thales crypto user value
+			require.ErrorContains(t, err, "inconsistent user type", "existing pool should reject inconsistent user type")
+			require.Nil(t, p2, "should not return a pool")
+			require.Equal(t, uint32(1), p1.refs.Load(), "pool should still have one reference")
+
 			p2, err = Login(ctx, mod, token, pin, pkcs11.CKU_USER)
 			require.NoError(t, err, "correct pin should work")
 			require.NotNil(t, p2, "should return a pool")
@@ -86,9 +91,10 @@ func Test(t *testing.T) {
 			// count.
 			synctest.Test(t, func(t *testing.T) {
 				fake := &pool{
-					live:    make(chan struct{}),
-					dead:    make(chan struct{}),
-					pinHash: pinHash,
+					live:     make(chan struct{}),
+					dead:     make(chan struct{}),
+					pinHash:  pinHash,
+					userType: pkcs11.CKU_USER,
 				}
 
 				fake.refs.Store(1)
@@ -128,9 +134,10 @@ func Test(t *testing.T) {
 			// the dead channel is closed.
 			synctest.Test(t, func(t *testing.T) {
 				fake := &pool{
-					live:    make(chan struct{}),
-					dead:    make(chan struct{}),
-					pinHash: pinHash,
+					live:     make(chan struct{}),
+					dead:     make(chan struct{}),
+					pinHash:  pinHash,
+					userType: pkcs11.CKU_USER,
 				}
 
 				cache[k] = fake
