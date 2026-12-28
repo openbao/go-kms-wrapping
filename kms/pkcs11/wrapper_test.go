@@ -228,4 +228,31 @@ func TestWrapper(t *testing.T) {
 		// specific user set
 		require.Equal(t, wrapper.(*pkcs11Wrapper).userType, CKU_CRYPTO_USER)
 	})
+
+	t.Run("InvalidUser", func(t *testing.T) {
+		label := rand.Text()
+
+		// Generate an AES key:
+		require.NoError(t, NewTestKMS(t).pool.Scope(ctx, func(s *session.Handle) error {
+			_, err := s.GenerateKey(keybuilder.AES(32).Label(label).Build())
+			return err
+		}))
+
+		// Legacy no user specified
+		config := map[string]string{
+			"lib":         lib,
+			"pin":         pin,
+			"token_label": token,
+			"key_label":   label,
+			"user_type":   "invalid user",
+		}
+
+		wrapper := NewWrapper().(interface {
+			wrapping.Wrapper
+			wrapping.InitFinalizer
+		})
+
+		_, err := wrapper.SetConfig(ctx, wrapping.WithConfigMap(config))
+		require.Error(t, err)
+	})
 }
