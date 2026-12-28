@@ -104,8 +104,7 @@ func (k *Wrapper) SetConfig(_ context.Context, opt ...wrapping.Option) (*wrappin
 			credentialChain = append(credentialChain, providers.NewEnvCredentialProvider())
 		}
 
-		credentialChain = append(
-			credentialChain,
+		credentialChain = append(credentialChain,
 			providers.NewConfigurationCredentialProvider(credConfig),
 		)
 
