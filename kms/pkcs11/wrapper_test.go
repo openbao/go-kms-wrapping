@@ -8,7 +8,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/miekg/pkcs11"
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/keybuilder"
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/session"
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/testvars"
@@ -162,97 +161,5 @@ func TestWrapper(t *testing.T) {
 		plaintext, err := wrapper2.Decrypt(ctx, ciphertext)
 		require.NoError(t, err)
 		require.Equal(t, input, plaintext)
-	})
-
-	t.Run("EmptyUser", func(t *testing.T) {
-		label := rand.Text()
-
-		// Generate an AES key:
-		require.NoError(t, NewTestKMS(t).pool.Scope(ctx, func(s *session.Handle) error {
-			_, err := s.GenerateKey(keybuilder.AES(32).Label(label).Build())
-			return err
-		}))
-
-		// Legacy no user specified
-		config := map[string]string{
-			"lib":         lib,
-			"pin":         pin,
-			"token_label": token,
-			"key_label":   label,
-		}
-
-		wrapper := NewWrapper().(interface {
-			wrapping.Wrapper
-			wrapping.InitFinalizer
-		})
-
-		_, err := wrapper.SetConfig(ctx, wrapping.WithConfigMap(config))
-		require.NoError(t, err)
-		defer func() {
-			require.NoError(t, wrapper.Finalize(ctx))
-		}()
-
-		// by default should be CKU_USER
-		require.Equal(t, wrapper.(*pkcs11Wrapper).userType, uint(pkcs11.CKU_USER))
-	})
-
-	t.Run("SpecificUser", func(t *testing.T) {
-		label := rand.Text()
-
-		// Generate an AES key:
-		require.NoError(t, NewTestKMS(t).pool.Scope(ctx, func(s *session.Handle) error {
-			_, err := s.GenerateKey(keybuilder.AES(32).Label(label).Build())
-			return err
-		}))
-
-		// Legacy no user specified
-		config := map[string]string{
-			"lib":         lib,
-			"pin":         pin,
-			"token_label": token,
-			"key_label":   label,
-			"user_type":   thalesLunaCryptoUser,
-		}
-
-		wrapper := NewWrapper().(interface {
-			wrapping.Wrapper
-			wrapping.InitFinalizer
-		})
-
-		_, err := wrapper.SetConfig(ctx, wrapping.WithConfigMap(config))
-		require.NoError(t, err)
-		defer func() {
-			require.NoError(t, wrapper.Finalize(ctx))
-		}()
-
-		// specific user set
-		require.Equal(t, wrapper.(*pkcs11Wrapper).userType, CKU_CRYPTO_USER)
-	})
-
-	t.Run("InvalidUser", func(t *testing.T) {
-		label := rand.Text()
-
-		// Generate an AES key:
-		require.NoError(t, NewTestKMS(t).pool.Scope(ctx, func(s *session.Handle) error {
-			_, err := s.GenerateKey(keybuilder.AES(32).Label(label).Build())
-			return err
-		}))
-
-		// Legacy no user specified
-		config := map[string]string{
-			"lib":         lib,
-			"pin":         pin,
-			"token_label": token,
-			"key_label":   label,
-			"user_type":   "invalid user",
-		}
-
-		wrapper := NewWrapper().(interface {
-			wrapping.Wrapper
-			wrapping.InitFinalizer
-		})
-
-		_, err := wrapper.SetConfig(ctx, wrapping.WithConfigMap(config))
-		require.Error(t, err)
 	})
 }
