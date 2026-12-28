@@ -171,6 +171,9 @@ func (p *pkcs11KMS) Open(ctx context.Context, opts *kms.OpenOptions) error {
 	}
 
 	userTypeID, err := parseUserType(cfg.UserType)
+	if err != nil {
+		return fmt.Errorf("parse 'user_type': %w", err)
+	}
 
 	// Resolve library aliases and fall back to plain path if allowed.
 	lib, ok := options.aliases[cfg.Lib]

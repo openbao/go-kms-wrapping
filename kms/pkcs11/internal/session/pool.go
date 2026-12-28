@@ -26,6 +26,10 @@ type pool struct {
 	mod   *module.Ref
 	token *module.Token
 
+	// userType used for this pool. As one pool is one login session the
+	// usertype cannot be changed between temporary sessions of the same pool
+	userType uint
+
 	// A single long-lived session that is initially logged in.
 	persistent pkcs11.SessionHandle
 
@@ -107,6 +111,10 @@ func Login(ctx context.Context, mod *module.Ref, token *module.Token, pin string
 			return nil, errors.New("inconsistent pin values")
 		}
 
+		if p.userType != userTypeID {
+			return nil, errors.New("inconsistent user type")
+		}
+
 		if _, ok := p.incRefs(); !ok {
 			// Too bad, the pool closed just now, wait for it to die.
 			select {
@@ -137,11 +145,12 @@ func Login(ctx context.Context, mod *module.Ref, token *module.Token, pin string
 	}
 
 	p := &pool{
-		mod:     mod,
-		token:   token,
-		pinHash: h.Sum(nil),
-		live:    make(chan struct{}),
-		dead:    make(chan struct{}),
+		mod:      mod,
+		token:    token,
+		userType: userTypeID,
+		pinHash:  h.Sum(nil),
+		live:     make(chan struct{}),
+		dead:     make(chan struct{}),
 		sema: &semaphoreCloser{
 			size: maxSessions - 1, // Minus the persistent session.
 			err:  errors.New("session pool is closed"),
