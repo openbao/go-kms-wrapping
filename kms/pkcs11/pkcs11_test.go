@@ -18,6 +18,7 @@ import (
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/keybuilder"
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/session"
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/testvars"
+	wrapping "github.com/openbao/go-kms-wrapping/v2"
 	"github.com/openbao/go-kms-wrapping/v2/kms"
 	"github.com/stretchr/testify/require"
 )
@@ -339,21 +340,85 @@ func TestGetKey(t *testing.T) {
 	})
 }
 
-func TestParseUserType(t *testing.T) {
-	t.Run("UserTypeEmpty", func(t *testing.T) {
-		result, err := parseUserType("")
-		require.NoError(t, err)
-		require.Equal(t, result, uint(pkcs11.CKU_USER))
-	})
+func TestUserTypeConfig(t *testing.T) {
+	lib, token, pin := testvars.Vars(t)
 
-	t.Run("UserTypeThalesCU", func(t *testing.T) {
-		result, err := parseUserType(thalesLunaCryptoUser)
-		require.NoError(t, err)
-		require.Equal(t, result, CKU_CRYPTO_USER)
-	})
+	tests := []struct {
+		userType   string
+		resultType uint
+		error      bool
+	}{
+		{
+			userType:   "",
+			resultType: pkcs11.CKU_USER,
+		},
+		{
+			userType:   strconv.FormatInt(pkcs11.CKU_USER, 10),
+			resultType: pkcs11.CKU_USER,
+		},
+		{
+			userType:   "1",
+			resultType: 1,
+		},
+		{
+			userType:   "0",
+			resultType: 0,
+		},
+		{
+			userType:   "0x123",
+			resultType: 291,
+		},
+		{
+			userType:   "0b1010",
+			resultType: 10,
+		},
+		{
+			userType:   "0o23",
+			resultType: 19,
+		},
+		{
+			userType:   "0x80000001",
+			resultType: 2147483649,
+		},
+		{
+			userType: "not a number",
+			error:    true,
+		},
+		{
+			userType: "-1",
+			error:    true,
+		},
+	}
 
-	t.Run("UserTypeError", func(t *testing.T) {
-		_, err := parseUserType("invalid_string")
-		require.Error(t, err)
-	})
+	for i, tt := range tests {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			w := NewWrapper().(*pkcs11Wrapper)
+			_, err := w.SetConfig(t.Context(), wrapping.WithConfigMap(map[string]string{
+				"lib":         lib,
+				"pin":         pin,
+				"token_label": token,
+				"key_label":   "unused",
+				"user_type":   tt.userType,
+			}))
+			if tt.error {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.resultType, w.userType)
+			require.NoError(t, w.Finalize(t.Context()))
+		})
+	}
+
+	// test without specifing user type in the config
+	w := NewWrapper().(*pkcs11Wrapper)
+	_, err := w.SetConfig(t.Context(), wrapping.WithConfigMap(map[string]string{
+		"lib":         lib,
+		"pin":         pin,
+		"token_label": token,
+		"key_label":   "unused",
+	}))
+	require.NoError(t, err)
+	require.Equal(t, uint(pkcs11.CKU_USER), w.userType)
+	require.NoError(t, w.Finalize(t.Context()))
 }

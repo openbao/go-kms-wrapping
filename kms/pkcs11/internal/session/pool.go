@@ -27,7 +27,7 @@ type pool struct {
 	token *module.Token
 
 	// userType used for this pool. As one pool is one login session the
-	// usertype cannot be changed between temporary sessions of the same pool
+	// usertype cannot be changed between temporary sessions of the same pool.
 	userType uint
 
 	// A single long-lived session that is initially logged in.
@@ -80,7 +80,7 @@ type cacheKey struct {
 
 // Login creates a new session pool and logs it in, or attempts to reuse an
 // existing pool from a global cache.
-func Login(ctx context.Context, mod *module.Ref, token *module.Token, pin string, userTypeID uint) (*PoolRef, error) {
+func Login(ctx context.Context, mod *module.Ref, token *module.Token, pin string, userType uint) (*PoolRef, error) {
 	// This avoids keeping the PIN value around in plaintext and enables
 	// constant time comparisons. Probably overkill, but why not?
 	h := sha256.New()
@@ -111,7 +111,7 @@ func Login(ctx context.Context, mod *module.Ref, token *module.Token, pin string
 			return nil, errors.New("inconsistent pin values")
 		}
 
-		if p.userType != userTypeID {
+		if p.userType != userType {
 			return nil, errors.New("inconsistent user type")
 		}
 
@@ -147,7 +147,7 @@ func Login(ctx context.Context, mod *module.Ref, token *module.Token, pin string
 	p := &pool{
 		mod:      mod,
 		token:    token,
-		userType: userTypeID,
+		userType: userType,
 		pinHash:  h.Sum(nil),
 		live:     make(chan struct{}),
 		dead:     make(chan struct{}),
@@ -183,7 +183,7 @@ func Login(ctx context.Context, mod *module.Ref, token *module.Token, pin string
 	}
 
 	// Then log it in.
-	if err := mod.Login(session, userTypeID, pin); err != nil {
+	if err := mod.Login(session, userType, pin); err != nil {
 		return nil, errors.Join(
 			mapErr(err, "Login"),
 			mapErr(mod.CloseSession(session), "CloseSession"),

@@ -170,7 +170,7 @@ func (p *pkcs11KMS) Open(ctx context.Context, opts *kms.OpenOptions) error {
 		return err
 	}
 
-	userTypeID, err := parseUserType(cfg.UserType)
+	userType, err := parseUserType(cfg.UserType)
 	if err != nil {
 		return fmt.Errorf("parse 'user_type': %w", err)
 	}
@@ -196,7 +196,7 @@ func (p *pkcs11KMS) Open(ctx context.Context, opts *kms.OpenOptions) error {
 		return errors.Join(err, mod.Drop())
 	}
 	// Log into the token:
-	pool, err := session.Login(ctx, mod, token, cfg.PIN, userTypeID)
+	pool, err := session.Login(ctx, mod, token, cfg.PIN, userType)
 	if err != nil {
 		return errors.Join(err, mod.Drop())
 	}
@@ -525,22 +525,14 @@ func parseMechanism(s string) (*uint, error) {
 	return &ret, nil
 }
 
-// Thales Luna CKU_CRYPTO_USER
-const (
-	CKU_CRYPTO_USER      uint = 0x80000001
-	thalesLunaCryptoUser      = "thales-luna-crypto-user"
-)
-
-// parseUserType maps user types from string to vendor specific values
+// parseUserType maps string to the userType value
 func parseUserType(s string) (uint, error) {
-	switch s {
-	case "":
+	if s == "" {
 		return pkcs11.CKU_USER, nil
-	case thalesLunaCryptoUser:
-		return CKU_CRYPTO_USER, nil
-	default:
-		return 0, fmt.Errorf("unknown userType: %q", s)
 	}
+
+	value, err := strconv.ParseUint(s, 0, 0) // auto match base and size
+	return uint(value), err
 }
 
 // mechToString stringifies known mechanisms into PKCS#11's canonical constant
