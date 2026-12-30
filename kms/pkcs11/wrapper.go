@@ -33,13 +33,13 @@ type pkcs11Wrapper struct {
 	token *module.Token
 
 	pin      string
+	userType uint
+
 	keyID    string
 	keyLabel string
 
 	mechanism *uint
 	oaepHash  crypto.Hash
-
-	userType uint
 
 	quirks string
 
@@ -172,7 +172,6 @@ func (w *pkcs11Wrapper) SetConfig(ctx context.Context, opt ...wrapping.Option) (
 		return nil, err
 	}
 
-	// Parse and optionally pin the mechanism:
 	mech, err := parseMechanism(cfg.Mechanism)
 	if err != nil {
 		return nil, fmt.Errorf("parse 'mechanism': %w", err)
@@ -180,7 +179,6 @@ func (w *pkcs11Wrapper) SetConfig(ctx context.Context, opt ...wrapping.Option) (
 		metadata["mechanism"] = mechToString(*mech)
 	}
 
-	// Parse the OAEP hash:
 	oaepHash, err := parseOAEPHash(cfg.RSAOAEPHash)
 	if err != nil {
 		return nil, fmt.Errorf("parse 'rsa_oaep_hash': %w", err)
@@ -188,7 +186,6 @@ func (w *pkcs11Wrapper) SetConfig(ctx context.Context, opt ...wrapping.Option) (
 		metadata["rsa_oaep_hash"] = oaepHash.String()
 	}
 
-	// Parse userType
 	userType, err := parseUserType(cfg.UserType)
 	if err != nil {
 		return nil, fmt.Errorf("parse 'user_type': %w", err)

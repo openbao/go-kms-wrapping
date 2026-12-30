@@ -135,13 +135,11 @@ func (p *pkcs11KMS) Open(ctx context.Context, opts *kms.OpenOptions) error {
 		PIN string `mapstructure:"pin"`
 
 		// Other tweaks.
-		DisableSoftwareEncryption bool `mapstructure:"disable_software_encryption"`
+		DisableSoftwareEncryption bool   `mapstructure:"disable_software_encryption"`
+		UserType                  string `mapstructure:"user_type"`
 
 		// Vendor-specific hacks that we do not condone.
 		Quirks string `mapstructure:"quirks"`
-
-		// User type override for login
-		UserType string `mapstructure:"user_type"`
 	}
 
 	if err := kms.DecodeConfigMap(&cfg, opts.ConfigMap); err != nil {
@@ -525,13 +523,12 @@ func parseMechanism(s string) (*uint, error) {
 	return &ret, nil
 }
 
-// parseUserType maps string to the userType value
+// parseUserType parses a userType value, defaulting to CKU_USER.
 func parseUserType(s string) (uint, error) {
 	if s == "" {
 		return pkcs11.CKU_USER, nil
 	}
-
-	value, err := strconv.ParseUint(s, 0, 0) // auto match base and size
+	value, err := strconv.ParseUint(s, 0, 32)
 	return uint(value), err
 }
 
