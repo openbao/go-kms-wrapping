@@ -213,32 +213,33 @@ func (r *rsaKey) Sign(ctx context.Context, opts *kms.SignOptions) ([]byte, error
 		return nil, errors.New("SHA-1 signing is unsupported")
 	}
 
+	var prefix []byte
+	var mech *pkcs11.Mechanism
 	if pss {
 		switch pssOpts.SaltLength {
 		case rsa.PSSSaltLengthAuto, rsa.PSSSaltLengthEqualsHash:
 		default:
 			return nil, errors.New("custom PSS salt lengths are not supported")
 		}
+		mech = pkcs11.NewMechanism(signMech,
+			pkcs11.NewPSSParams(hashMechs.hash, hashMechs.mgf, uint(hash.Size())))
+	} else {
+		prefix, ok = rsaPKCS1Prefixes[hash]
+		if !ok {
+			return nil, fmt.Errorf("unsupported hash function for PKCS#1 v1.5 signing: %s", hash)
+		}
+		mech = pkcs11.NewMechanism(signMech, nil)
 	}
 
 	data := opts.Data
 	if !opts.Prehashed {
-		h := opts.HashFunc().New()
+		h := hash.New()
 		_, _ = h.Write(data)
 		data = h.Sum(nil)
 	}
 
-	var mech *pkcs11.Mechanism
-	if pss {
-		mech = pkcs11.NewMechanism(signMech,
-			pkcs11.NewPSSParams(hashMechs.hash, hashMechs.mgf, uint(hash.Size())))
-	} else {
-		prefix, ok := rsaPKCS1Prefixes[hash]
-		if !ok {
-			return nil, fmt.Errorf("unsupported hash function for PKCS#1 v1.5 signing: %s", hash)
-		}
+	if !pss {
 		data = append(append(make([]byte, 0, len(prefix)+len(data)), prefix...), data...)
-		mech = pkcs11.NewMechanism(signMech, nil)
 	}
 
 	result, err := session.Scope(ctx, r.pool, func(s *session.Handle) ([]byte, error) {
@@ -272,7 +273,7 @@ func (r *rsaKey) Verify(ctx context.Context, opts *kms.VerifyOptions) error {
 
 	data := opts.Data
 	if !opts.Prehashed {
-		h := opts.HashFunc().New()
+		h := hash.New()
 		_, _ = h.Write(data)
 		data = h.Sum(nil)
 	}
