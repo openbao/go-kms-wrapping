@@ -8,6 +8,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/miekg/pkcs11"
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/keybuilder"
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/session"
 	"github.com/openbao/go-kms-wrapping/kms/pkcs11/v2/internal/testvars"
@@ -161,5 +162,52 @@ func TestWrapper(t *testing.T) {
 		plaintext, err := wrapper2.Decrypt(ctx, ciphertext)
 		require.NoError(t, err)
 		require.Equal(t, input, plaintext)
+	})
+
+	t.Run("UserType", func(t *testing.T) {
+		w := NewWrapper().(*pkcs11Wrapper)
+		_, err := w.SetConfig(t.Context(), wrapping.WithConfigMap(map[string]string{
+			"lib":         lib,
+			"pin":         pin,
+			"token_label": token,
+			"key_label":   "unused",
+		}))
+		require.NoError(t, err)
+		require.Equal(t, uint(pkcs11.CKU_USER), w.userType)
+		require.NoError(t, w.Finalize(t.Context()))
+
+		for _, tt := range []struct {
+			have  string
+			want  uint
+			error bool
+		}{
+			{have: "", want: pkcs11.CKU_USER},
+			{have: "0", want: 0},
+			{have: "1", want: 1},
+			{have: "0x123", want: 291},
+			{have: "0b1010", want: 10},
+			{have: "0o23", want: 19},
+			{have: "0x80000001", want: 2147483649},
+			{have: "not a number", error: true},
+			{have: "-1", error: true},
+		} {
+			t.Run(tt.have, func(t *testing.T) {
+				w := NewWrapper().(*pkcs11Wrapper)
+				_, err := w.SetConfig(t.Context(), wrapping.WithConfigMap(map[string]string{
+					"lib":         lib,
+					"pin":         pin,
+					"token_label": token,
+					"key_label":   "unused",
+					"user_type":   tt.have,
+				}))
+				if tt.error {
+					require.Error(t, err)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, tt.want, w.userType)
+				require.NoError(t, w.Finalize(t.Context()))
+			})
+		}
 	})
 }

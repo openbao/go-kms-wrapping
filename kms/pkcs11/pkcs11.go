@@ -135,7 +135,8 @@ func (p *pkcs11KMS) Open(ctx context.Context, opts *kms.OpenOptions) error {
 		PIN string `mapstructure:"pin"`
 
 		// Other tweaks.
-		DisableSoftwareEncryption bool `mapstructure:"disable_software_encryption"`
+		DisableSoftwareEncryption bool   `mapstructure:"disable_software_encryption"`
+		UserType                  string `mapstructure:"user_type"`
 
 		// Vendor-specific hacks that we do not condone.
 		Quirks string `mapstructure:"quirks"`
@@ -167,6 +168,11 @@ func (p *pkcs11KMS) Open(ctx context.Context, opts *kms.OpenOptions) error {
 		return err
 	}
 
+	userType, err := parseUserType(cfg.UserType)
+	if err != nil {
+		return fmt.Errorf("parse 'user_type': %w", err)
+	}
+
 	// Resolve library aliases and fall back to plain path if allowed.
 	lib, ok := options.aliases[cfg.Lib]
 	if !ok {
@@ -188,7 +194,7 @@ func (p *pkcs11KMS) Open(ctx context.Context, opts *kms.OpenOptions) error {
 		return errors.Join(err, mod.Drop())
 	}
 	// Log into the token:
-	pool, err := session.Login(ctx, mod, token, cfg.PIN)
+	pool, err := session.Login(ctx, mod, token, cfg.PIN, userType)
 	if err != nil {
 		return errors.Join(err, mod.Drop())
 	}
@@ -515,6 +521,15 @@ func parseMechanism(s string) (*uint, error) {
 		ret = uint(mech)
 	}
 	return &ret, nil
+}
+
+// parseUserType parses a userType value, defaulting to CKU_USER.
+func parseUserType(s string) (uint, error) {
+	if s == "" {
+		return pkcs11.CKU_USER, nil
+	}
+	value, err := strconv.ParseUint(s, 0, 32)
+	return uint(value), err
 }
 
 // mechToString stringifies known mechanisms into PKCS#11's canonical constant

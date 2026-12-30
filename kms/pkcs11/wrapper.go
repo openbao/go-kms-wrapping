@@ -33,6 +33,8 @@ type pkcs11Wrapper struct {
 	token *module.Token
 
 	pin      string
+	userType uint
+
 	keyID    string
 	keyLabel string
 
@@ -83,6 +85,7 @@ func (w *pkcs11Wrapper) SetConfig(ctx context.Context, opt ...wrapping.Option) (
 		Mechanism                 string `mapstructure:"mechanism"`
 		RSAOAEPHash               string `mapstructure:"rsa_oaep_hash"`
 		DisableSoftwareEncryption bool   `mapstructure:"disable_software_encryption"`
+		UserType                  string `mapstructure:"user_type"`
 
 		// Vendor-specific hacks that we do not condone.
 		Quirks string `mapstructure:"quirks"`
@@ -119,6 +122,7 @@ func (w *pkcs11Wrapper) SetConfig(ctx context.Context, opt ...wrapping.Option) (
 			{"BAO_HSM_MECHANISM", &cfg.Mechanism},
 			{"BAO_HSM_RSA_OAEP_HASH", &cfg.RSAOAEPHash},
 			{"BAO_HSM_DISABLE_SOFTWARE_ENCRYPTION", &cfg.DisableSoftwareEncryption},
+			{"BAO_HSM_USER_TYPE", &cfg.UserType},
 		} {
 			if v := api.ReadBaoVariable(env.name); v != "" {
 				if err := mapstructure.WeakDecode(v, env.target); err != nil {
@@ -168,7 +172,6 @@ func (w *pkcs11Wrapper) SetConfig(ctx context.Context, opt ...wrapping.Option) (
 		return nil, err
 	}
 
-	// Parse and optionally pin the mechanism:
 	mech, err := parseMechanism(cfg.Mechanism)
 	if err != nil {
 		return nil, fmt.Errorf("parse 'mechanism': %w", err)
@@ -176,12 +179,16 @@ func (w *pkcs11Wrapper) SetConfig(ctx context.Context, opt ...wrapping.Option) (
 		metadata["mechanism"] = mechToString(*mech)
 	}
 
-	// Parse the OAEP hash:
 	oaepHash, err := parseOAEPHash(cfg.RSAOAEPHash)
 	if err != nil {
 		return nil, fmt.Errorf("parse 'rsa_oaep_hash': %w", err)
 	} else if oaepHash != crypto.Hash(0) {
 		metadata["rsa_oaep_hash"] = oaepHash.String()
+	}
+
+	userType, err := parseUserType(cfg.UserType)
+	if err != nil {
+		return nil, fmt.Errorf("parse 'user_type': %w", err)
 	}
 
 	// Resolve library aliases and fall back to plain path if allowed.
@@ -219,6 +226,7 @@ func (w *pkcs11Wrapper) SetConfig(ctx context.Context, opt ...wrapping.Option) (
 	w.mechanism, w.oaepHash = mech, oaepHash
 	w.disableSoftwareEncryption = cfg.DisableSoftwareEncryption
 	w.quirks = cfg.Quirks
+	w.userType = userType
 
 	w.logger = opts.WithLogger
 	if w.logger == nil {
@@ -278,7 +286,7 @@ func (w *pkcs11Wrapper) Decrypt(ctx context.Context, in *wrapping.BlobInfo, opt 
 }
 
 func (w *pkcs11Wrapper) with(ctx context.Context, info *wrapping.KeyInfo, f func(key kms.Key) error) error {
-	pool, err := session.Login(ctx, w.mod, w.token, w.pin)
+	pool, err := session.Login(ctx, w.mod, w.token, w.pin, w.userType)
 	if err != nil {
 		return err
 	}
